@@ -1,7 +1,9 @@
 # global imports
+import http.server
 import sys
+import threading
 import time
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlencode, urlparse, parse_qs
 import webbrowser
 
 import requests
@@ -13,12 +15,20 @@ from requests_ratelimiter import LimiterAdapter
 from getmyancestors.classes.translation import translations
 
 DEFAULT_CLIENT_ID = "a02j000000KTRjpAAH"
-DEFAULT_REDIRECT_URI = "https://misbach.github.io/fs-auth/index_raw.html"
+DEFAULT_REDIRECT_URI = "http://localhost:5000"
+AUTHORIZATION_URL = "https://ident.familysearch.org/cis-web/oauth2/v3/authorization"
+TOKEN_URL = "https://ident.familysearch.org/cis-web/oauth2/v3/token"
+SCOPE = "openid profile email qualifies_for_affiliate_account country"
+LOGIN_TIMEOUT = 300  # seconds to wait for the user to sign in in the browser
 
 
 class Session(requests.Session):
     """Create a FamilySearch session
-    :param username and password: valid FamilySearch credentials
+
+    Signing in happens in the user's web browser (OAuth2 authorization code
+    flow): FamilySearch no longer accepts a username/password POST from
+    scripts.
+    :param username and password: ignored, kept for backward compatibility
     :param verbose: True to active verbose mode
     :param logfile: a file object or similar
     :param timeout: time before retry a request
@@ -26,8 +36,8 @@ class Session(requests.Session):
 
     def __init__(
         self,
-        username,
-        password,
+        username=None,
+        password=None,
         client_id=None,
         redirect_uri=None,
         verbose=False,
@@ -48,6 +58,7 @@ class Session(requests.Session):
         self.fid = self.lang = self.display_name = None
         self.counter = 0
         self.headers = {"User-Agent": UserAgent().firefox}
+        self._login_lock = threading.Lock()
 
         # Apply a rate-limit (max # requests per second) to all endpoints
         if rate_limit:
@@ -59,7 +70,7 @@ class Session(requests.Session):
 
     @property
     def logged(self):
-        return bool(self.cookies.get("fssessionid"))
+        return "Authorization" in self.headers
 
     def write_log(self, text):
         """write text in the log file"""
@@ -70,95 +81,118 @@ class Session(requests.Session):
             self.logfile.write(log)
 
     def login(self):
-        """retrieve FamilySearch session ID
-        (https://familysearch.org/developers/docs/guides/oauth2)
+        """retrieve a FamilySearch access token by signing in in the browser
+        (https://www.familysearch.org/developers/docs/guides/authentication)
         """
-        for attempt in range(5):
-            try:
-                url = "https://www.familysearch.org/auth/familysearch/login"
-                self.write_log("Downloading: " + url)
-                self.get(url, headers=self.headers)
-                xsrf = self.cookies["XSRF-TOKEN"]
-                url = "https://ident.familysearch.org/login"
-                self.write_log("Logging in: " + url)
-                res = self.post(
-                    url,
-                    data={
-                        "_csrf": xsrf,
-                        "username": self.username,
-                        "password": self.password,
-                    },
-                    headers=self.headers,
-                )
-                res.raise_for_status()
+        url = AUTHORIZATION_URL + "?" + urlencode(
+            {
+                "response_type": "code",
+                "scope": SCOPE,
+                "client_id": self.client_id,
+                "redirect_uri": self.redirect_uri,
+            }
+        )
+        print(
+            "Sign in to FamilySearch in your web browser. "
+            "If it does not open by itself, open this URL:\n" + url,
+            file=sys.stderr,
+        )
+        try:
+            webbrowser.open(url)
+        except webbrowser.Error:
+            pass
 
-                url = f"https://ident.familysearch.org/cis-web/oauth2/v3/authorization"
-                params = {
-                    "response_type": "code",
-                    "scope": "openid profile email qualifies_for_affiliate_account country",
+        redirect = urlparse(self.redirect_uri)
+        if redirect.hostname in ("localhost", "127.0.0.1"):
+            result = self._wait_for_code(redirect.port or 80)
+        else:
+            # a redirect page we cannot listen on: ask for its URL
+            pasted = input(
+                "Paste the address of the page FamilySearch sent you to: "
+            ).strip()
+            query = parse_qs(urlparse(pasted).query)
+            result = {
+                key: query[key][0]
+                for key in ("code", "error", "error_description")
+                if key in query
+            }
+            if not result and pasted:
+                result = {"code": pasted}
+
+        if "code" not in result:
+            self.write_log(
+                "No authorization code: "
+                + result.get("error_description", result.get("error", "timeout"))
+            )
+            return
+
+        self.write_log("Exchanging for an access token: " + TOKEN_URL)
+        try:
+            res = self.post(
+                TOKEN_URL,
+                data={
+                    "grant_type": "authorization_code",
                     "client_id": self.client_id,
+                    "code": result["code"],
                     "redirect_uri": self.redirect_uri,
-                    "username": self.username,
-                }
-                self.write_log("Getting an authorization code: " + url)
-                response = self.get(url, headers=self.headers, params=params)
-                response.raise_for_status()
-                try:
-                    code = parse_qs(urlparse(response.url).query).get("code")[0]
-                except Exception as e:
-                    webbrowser.open(response.url)
-                    print(
-                        "Please log in to the web page that just opened and try again."
-                    )
-                    sys.exit(2)
+                },
+                headers=self.headers,
+            )
+            data = res.json()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            self.write_log("Token request failed: %s" % e)
+            return
+        if "access_token" not in data:
+            self.write_log(data.get("error_description") or res.text)
+            return
+        self.headers.update({"Authorization": f"Bearer {data['access_token']}"})
+        self.set_current()
 
-                url = "https://ident.familysearch.org/cis-web/oauth2/v3/token"
-                self.write_log("Exchanging for an access token: " + url)
-                res = self.post(
-                    url,
-                    data={
-                        "grant_type": "authorization_code",
-                        "client_id": self.client_id,
-                        "code": code,
-                        "redirect_uri": self.redirect_uri,
-                    },
-                    headers=self.headers,
+    def _wait_for_code(self, port):
+        """serve the OAuth redirect on localhost until it brings a code"""
+        result = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                query = parse_qs(urlparse(self.path).query)
+                for key in ("code", "error", "error_description"):
+                    if key in query:
+                        result[key] = query[key][0]
+                if "code" in result:
+                    message = "Signed in. You can close this tab."
+                elif "error" in result:
+                    message = "FamilySearch returned an error: " + result.get(
+                        "error_description", result["error"]
+                    )
+                else:
+                    message = "Waiting for FamilySearch..."
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(
+                    ("<h2>%s</h2>" % message.replace("<", "&lt;")).encode()
                 )
 
-                try:
-                    data = res.json()
-                except ValueError:
-                    self.write_log("Invalid auth request")
-                    continue
+            def log_message(self, *args):
+                pass
 
-                if "access_token" not in data:
-                    self.write_log(res.text)
-                    continue
-                access_token = data["access_token"]
-                self.headers.update({"Authorization": f"Bearer {access_token}"})
+        try:
+            server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+        except OSError as e:
+            self.write_log("Cannot listen on port %s: %s" % (port, e))
+            return result
+        server.timeout = 1
+        deadline = time.time() + LOGIN_TIMEOUT
+        with server:
+            while time.time() < deadline and not result:
+                server.handle_request()
+        return result
 
-            except requests.exceptions.ReadTimeout:
-                self.write_log("Read timed out")
-                continue
-            except requests.exceptions.ConnectionError:
-                self.write_log("Connection aborted")
-                time.sleep(self.timeout)
-                continue
-            except requests.exceptions.HTTPError:
-                self.write_log("HTTPError")
-                time.sleep(self.timeout)
-                continue
-            except KeyError:
-                self.write_log("KeyError")
-                time.sleep(self.timeout)
-                continue
-            except ValueError:
-                self.write_log("ValueError")
-                time.sleep(self.timeout)
-                continue
-            if self.logged:
-                self.set_current()
-                break
+    def relogin(self, expired_auth):
+        """sign in again after a 401, once for all threads that got it"""
+        with self._login_lock:
+            if self.headers.get("Authorization") == expired_auth:
+                self.login()
 
     def get_url(self, url, headers=None, no_api=False):
         """retrieve JSON structure from a FamilySearch URL"""
@@ -191,7 +225,8 @@ class Session(requests.Session):
                 time.sleep(self.timeout)
                 continue
             if r.status_code == 401:
-                self.login()
+                self.relogin(headers.get("Authorization"))
+                headers.update(self.headers)
                 continue
             try:
                 r.raise_for_status()
