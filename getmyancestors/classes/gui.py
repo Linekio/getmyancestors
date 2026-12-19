@@ -469,26 +469,19 @@ class Download(Frame):
     def login(self):
         """log in FamilySearch"""
         global _
-        username = self.sign_in.username.get()
-        password = self.sign_in.password.get()
-        if not (username and password):
-            messagebox.showinfo(
-                message=_("Please enter your FamilySearch username and password.")
-            )
-            return
         self.btn_valid.config(state="disabled")
         self.info(_("Login to FamilySearch..."))
         self.logfile = open("download.log", "w", encoding="utf-8")
+        # signing in happens in the web browser; the username and password
+        # fields are no longer used by FamilySearch
         self.fs = Session(
-            self.sign_in.username.get(),
-            self.sign_in.password.get(),
             verbose=True,
             logfile=self.logfile,
             timeout=1,
         )
         if not self.fs.logged:
             messagebox.showinfo(
-                _("Error"), message=_("The username or password was incorrect")
+                _("Error"), message=_("Could not sign in to FamilySearch")
             )
             self.btn_valid.config(state="normal")
             self.info("")

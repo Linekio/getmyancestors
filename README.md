@@ -30,15 +30,17 @@ With graphical user interface:
 fstogedcom
 ```
 
+Signing in: getmyancestors opens FamilySearch in your web browser, where you sign in as usual (your password is never given to getmyancestors). After you sign in, FamilySearch sends you back to `http://localhost:5000`, where getmyancestors is waiting for the authorization. If the browser does not open by itself, copy the URL printed in the terminal. The old `-u`/`-p` options are ignored.
+
 Command line examples:
 
-Download four generations of ancestors for the main individual in your tree and output gedcom on stdout (will prompt for username and password):
+Download four generations of ancestors for the main individual in your tree and output gedcom on stdout (opens your web browser to sign in):
 
 ```
 getmyancestors
 ```
 
-Download four generations of ancestors and output gedcom to a file while generating a verbode stderr (will prompt for username and password):
+Download four generations of ancestors and output gedcom to a file while generating a verbode stderr (opens your web browser to sign in):
 
 ```
 getmyancestors -o out.ged -v
@@ -47,31 +49,31 @@ getmyancestors -o out.ged -v
 Download four generations of ancestors for individual LF7T-Y4C and generate a verbose log file:
 
 ```
-getmyancestors -u username -p password -i LF7T-Y4C -o out.ged -l out.log -v
+getmyancestors -i LF7T-Y4C -o out.ged -l out.log -v
 ```
 
 Download six generations of ancestors for individual LF7T-Y4C and generate a verbose log file:
 
 ```
-getmyancestors -a 6 -u username -p password -i LF7T-Y4C -o out.ged -l out.log -v
+getmyancestors -a 6 -i LF7T-Y4C -o out.ged -l out.log -v
 ```
 
 Download four generations of ancestors for individual LF7T-Y4C including all their children and their children spouses:
 
 ```
-getmyancestors -d 1 -m -u username -p password -i LF7T-Y4C -o out.ged
+getmyancestors -d 1 -m -i LF7T-Y4C -o out.ged
 ```
 
 Download six generations of ancestors for individuals L4S5-9X4 and LHWG-18F including all their children, grandchildren and their spouses:
 
 ```
-getmyancestors -a 6 -d 2 -m -u username -p password -i L4S5-9X4 LHWG-18F -o out.ged
+getmyancestors -a 6 -d 2 -m -i L4S5-9X4 LHWG-18F -o out.ged
 ```
 
 Download four generations of ancestors for individual LF7T-Y4C including LDS ordinances (need LDS account)
 
 ```
-getmyancestors -c -u username -p password -i LF7T-Y4C -o out.ged
+getmyancestors -c -i LF7T-Y4C -o out.ged
 ```
 
 Merge two Gedcom files

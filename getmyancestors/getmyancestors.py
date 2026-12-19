@@ -4,7 +4,6 @@ import re
 import sys
 import time
 from urllib.parse import unquote
-import getpass
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,13 +17,21 @@ def main():
     parser = argparse.ArgumentParser(
         description="Retrieve GEDCOM data from FamilySearch Tree (4 Jul 2016)",
         add_help=False,
-        usage="getmyancestors -u username -p password [options]",
+        usage="getmyancestors [options]",
     )
     parser.add_argument(
-        "-u", "--username", metavar="<STR>", type=str, help="FamilySearch username"
+        "-u",
+        "--username",
+        metavar="<STR>",
+        type=str,
+        help="Ignored: you now sign in in your web browser",
     )
     parser.add_argument(
-        "-p", "--password", metavar="<STR>", type=str, help="FamilySearch password"
+        "-p",
+        "--password",
+        metavar="<STR>",
+        type=str,
+        help="Ignored: you now sign in in your web browser",
     )
     parser.add_argument(
         "-i",
@@ -171,14 +178,12 @@ def main():
             if not re.match(r"[A-Z0-9]{4}-[A-Z0-9]{3}", fid):
                 sys.exit("Invalid FamilySearch ID: " + fid)
 
-    args.username = (
-        args.username if args.username else input("Enter FamilySearch username: ")
-    )
-    args.password = (
-        args.password
-        if args.password
-        else getpass.getpass("Enter FamilySearch password: ")
-    )
+    if args.username or args.password:
+        print(
+            "Note: -u/--username and -p/--password are no longer used; "
+            "sign in to FamilySearch in your web browser.",
+            file=sys.stderr,
+        )
 
     time_count = time.time()
 
@@ -223,6 +228,7 @@ def main():
         args.delay,
     )
     if not fs.logged:
+        print("Could not sign in to FamilySearch.", file=sys.stderr)
         sys.exit(2)
     _ = fs._
     tree = Tree(fs, no_sources=args.no_sources, no_memories=args.no_memories)
