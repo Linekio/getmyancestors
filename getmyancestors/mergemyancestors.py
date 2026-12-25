@@ -120,6 +120,17 @@ def main():
         else:
             n.num = tree.notes[i - 1].num + 1
 
+    # Renumber sources: every input file numbers its own from 1, so the numbers clash.
+    # Individuals are parsed before the sources they cite, so when an earlier file already
+    # had a source, the citation refers to a placeholder: point it at the kept source.
+    for i, source in enumerate(tree.sources.values(), 1):
+        source.num = i
+    for entry in list(tree.indi.values()) + list(tree.fam.values()):
+        entry.sources = {
+            (tree.sources.get(source.fid, source), page)
+            for source, page in entry.sources
+        }
+
     # compute number for family relationships and print GEDCOM file
     tree.reset_num()
     tree.print(args.o)
